@@ -72,16 +72,17 @@ creds = [
         "data": {"baseUrl": os.environ.get("OLLAMA_BASE_URL", "http://ollama:11434")},
     },
 ]
-# Optional Gemini credential: only import it when an API key is configured.
-gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-if gemini_api_key:
+# Optional OpenAI-compatible credential: only import it when an API key is configured.
+openai_api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+if openai_api_key:
     creds.append({
-        "id": "asmGemini0000001",
-        "name": "ASM Gemini",
-        "type": "googlePalmApi",
+        "id": "asmOpenAi0000001",
+        "name": "ASM OpenAI",
+        "type": "openAiApi",
         "data": {
-            "host": "https://generativelanguage.googleapis.com",
-            "apiKey": gemini_api_key,
+            "apiKey": openai_api_key,
+            "organizationId": "",
+            "url": os.environ.get("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1",
         },
     })
 

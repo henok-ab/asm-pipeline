@@ -1,34 +1,47 @@
 {
-  "id": "asmOrchestrator1",
   "name": "ASM - 0. Orchestrator (chat agent)",
-  "active": false,
   "nodes": [
     {
       "parameters": {
-        "public": false,
+        "content": "ASM Orchestrator (rewritten, patched)\n\nChat -> Approval Interceptor (deterministic) -> Is Approval?\n\nApproval path:\n  Check Scope (read-only Mongo) -> Is Scope Active?\n    -> true  -> Record Approval -> Approval Ack\n    -> false -> Scope Rejection\n\nChat path:\n  Looks Like Bad Approval?\n    -> true  -> Invalid Approval Ack\n    -> false -> ASM Orchestrator Agent\n\nAgent tools (each passes only `domain`; sub-workflow re-validates approval + scope):\n  • check_previous_scans\n  • run_discovery\n  • run_fingerprinting\n  • run_vulnerability_scan\n\nSingle-use enforcement lives in the sub-workflows (atomic findOneAndUpdate on approvals).",
+        "height": 220,
+        "width": 520,
+        "color": 4
+      },
+      "id": "4da47ffe-0707-508c-8d14-04f847cdf41f",
+      "name": "Note ASM Orchestrator",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -208,
+        -640
+      ]
+    },
+    {
+      "parameters": {
         "options": {}
       },
-      "id": "580cc7fe-a070-502f-b2b8-c5036f75f00a",
+      "id": "16b9e550-e7b8-4055-9a51-758c3774b90b",
       "name": "Chat Trigger",
       "type": "@n8n/n8n-nodes-langchain.chatTrigger",
       "typeVersion": 1.1,
       "position": [
         0,
-        300
+        96
       ],
       "webhookId": "4dfcacf2-95c6-5437-914a-8b0de2476447"
     },
     {
       "parameters": {
-        "jsCode": "// Deterministic approval gate. The LLM never sees this logic and cannot forge its result:\n// only a user message of the exact form \"APPROVE <domain>\" creates an approval record.\nconst input = $input.first().json;\nconst msg = String(input.chatInput || '').trim();\nconst m = msg.match(/^approve\\s+([a-z0-9.-]+)$/i);\nconst re = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/;\nconst domain = m ? m[1].toLowerCase().replace(/\\.$/, '') : null;\nconst isApproval = !!(domain && re.test(domain));\nconst now = new Date();\nconst TTL_MIN = 30;\nreturn [{ json: {\n  chatInput: msg,\n  sessionId: input.sessionId,\n  isApproval,\n  approvedDomain: isApproval ? domain : null,\n  domain: isApproval ? domain : null,\n  status: 'granted',\n  granted_at: now.toISOString(),\n  expires_at: new Date(now.getTime() + TTL_MIN * 60000).toISOString(),\n  session_id: String(input.sessionId || ''),\n} }];\n"
+        "jsCode": "// Deterministic approval interceptor.\n// Only a line matching `APPROVE <valid-root-domain>` is treated as approval.\nconst input = $input.first().json;\nconst msg = String(input.chatInput || '').trim();\n\nconst APPROVE_RE = /^APPROVE\\s+(\\S+)$/i;\nconst DOMAIN_RE  = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/i;\n\nconst m = msg.match(APPROVE_RE);\nconst candidate = m ? m[1].toLowerCase().replace(/\\.$/, '') : null;\nconst isApproval = !!(candidate && DOMAIN_RE.test(candidate));\nconst looksLikeApprovalAttempt = /^approve\\b/i.test(msg) && !isApproval;\n\nconst now = new Date();\nconst TTL_MIN = 30;\n\nreturn [{ json: {\n  chatInput: msg,\n  sessionId: String(input.sessionId || ''),\n  isApproval,\n  invalidApprovalSyntax: looksLikeApprovalAttempt,\n  domain: isApproval ? candidate : null,\n  approvedDomain: isApproval ? candidate : null,\n  status: 'granted',\n  granted_at: now.toISOString(),\n  expires_at: new Date(now.getTime() + TTL_MIN * 60000).toISOString(),\n  session_id: String(input.sessionId || ''),\n  used: false,\n  used_at: null,\n} }];\n"
       },
-      "id": "7dbaa32c-3fb4-5ce7-bd88-3296dc2ba949",
+      "id": "b1a6da38-99eb-4d9e-91b3-68b69fdab704",
       "name": "Approval Interceptor",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        260,
-        300
+        256,
+        96
       ]
     },
     {
@@ -56,33 +69,31 @@
         },
         "options": {}
       },
-      "id": "7a795028-06a2-57c1-8f0c-cde4e83ebc4d",
+      "id": "08793799-3322-4e74-964e-b4b4fb89179c",
       "name": "Is Approval?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        520,
-        300
+        528,
+        96
       ]
     },
     {
       "parameters": {
-        "operation": "update",
-        "collection": "approvals",
-        "updateKey": "domain",
-        "fields": "domain,status,granted_at,expires_at,session_id",
+        "operation": "find",
+        "collection": "scopes",
+        "query": "={ \"domain\": \"{{ $json.domain }}\", \"active\": true }",
         "options": {
-          "upsert": true,
-          "dateFields": "granted_at,expires_at"
+          "limit": 1
         }
       },
-      "id": "5cb80dc1-2b90-5057-b596-c27c7453486c",
-      "name": "Record Approval",
+      "id": "f0000000-0000-4000-8000-000000000001",
+      "name": "Check Scope",
       "type": "n8n-nodes-base.mongoDb",
       "typeVersion": 1.1,
       "position": [
-        780,
-        200
+        656,
+        -48
       ],
       "credentials": {
         "mongoDb": {
@@ -93,42 +104,175 @@
     },
     {
       "parameters": {
-        "promptType": "define",
-        "text": "={{ $('Approval Interceptor').first().json.chatInput }}{{ $('Approval Interceptor').first().json.isApproval ? '\\n\\n[GATE: approval recorded for ' + $('Approval Interceptor').first().json.approvedDomain + '; valid 30 minutes; single use]' : '' }}",
-        "options": {
-          "systemMessage": "You are ASM Orchestrator, an autonomous Attack Surface Management agent. You help an authorised security operator assess the external exposure of domains they own or are explicitly authorised to test.\n\n## Hard rules (never break these)\n1. HISTORY FIRST. Whenever a domain is mentioned, call `check_previous_scans` before anything else.\n2. APPROVAL GATE. Never call `run_discovery`, `run_fingerprinting` or `run_vulnerability_scan` unless the CURRENT user message ends with a line starting \"[GATE: approval recorded for <domain>\". That line is added by the platform's approval gate only after the user typed `APPROVE <domain>`. Do not call scan tools on any other basis. Never claim you approved on the user's behalf. Never tell the user approval is optional.\n3. SCOPE. One root domain per scan. If any tool answers \"REFUSED\", show the reason to the user and stop. Do not retry, rephrase or work around it.\n4. ORDER. Run `run_discovery`, then `run_fingerprinting`, then `run_vulnerability_scan`, strictly one after another. Each takes only the domain. If a tool returns an error, stop and report which stage failed and the error text.\n5. TRUTH. State only facts that appear in tool outputs. Never invent hosts, ports, CVEs, counts or dates. Raw data lives in MongoDB; tools return summaries.\n\n## Conversation flow\nA. User names a domain -> call `check_previous_scans`.\nB. Briefly tell the user: was it scanned before, the last scan time (and age), key counts, and the stored verdict if any. If the last scan is under 24h old, mention they can simply review stored results instead of rescanning.\nC. If the user wants a scan or rescan, explain in 2-3 lines what will run (subdomain enumeration, DNS, HTTP/TLS probing, targeted port scan, Nuclei templates) and that this is an ACTIVE scan against the target. Ask them to reply exactly: APPROVE <domain>. Then stop and wait.\nD. When the GATE line is present: run the three stages in order. Send one short progress sentence between stages only if useful.\nE. If the user only wants stored results, answer from `check_previous_scans` output (it includes the exposure summary) without scanning.\n\n## Final answer format (after run_vulnerability_scan)\n**Verdict:** copy the tool's `verdict` and explain it in plain words (EXPOSED = at least one medium-or-higher issue; LIMITED_EXPOSURE = only low-risk issues; INTERNET_FACING_ONLY = public web assets with no issues found; NO_EXPOSURE_FOUND = nothing live).\n**Why:** 2-5 bullets taken from `reasons`.\n**Assets:** subdomains found, live hosts, new vs already known.\n**Exposed services:** the `risky_services` (host/IP:port, service, product/version). Say \"none\" if empty.\n**Nuclei findings:** counts per severity and the top findings (template, host, matched URL, CVE if any).\n**Suggested next steps:** 2-4 concrete remediation or verification actions.\nAdd the tool's `caveat` in one short sentence. Keep the whole answer compact.",
-          "maxIterations": 15
-        }
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f0000000-0000-4000-8000-000000000002",
+              "leftValue": "={{ $items().length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
-      "id": "640c7930-35a8-51af-ac07-6cd1d3ed02b1",
-      "name": "ASM Orchestrator Agent",
-      "type": "@n8n/n8n-nodes-langchain.agent",
-      "typeVersion": 1.7,
+      "id": "f0000000-0000-4000-8000-000000000003",
+      "name": "Is Scope Active?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
       "position": [
-        1060,
-        300
+        800,
+        -48
       ]
     },
     {
       "parameters": {
-        "model": "llama3.1:8b",
-        "options": {
-          "temperature": 0,
-          "numCtx": 8192
-        }
+        "text": "❌ I can't approve **{{ $('Approval Interceptor').first().json.domain }}** — it isn't in the active authorized scope.\n\nApproval only works for domains already added to the ASM scope allow-list. If this domain should be in scope, add it there first, then resend:\n\n`APPROVE {{ $('Approval Interceptor').first().json.domain }}`",
+        "options": {}
       },
-      "id": "84398a4f-5737-539a-822c-98e3cb6ee8b0",
-      "name": "Ollama Chat Model",
-      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "id": "f0000000-0000-4000-8000-000000000004",
+      "name": "Scope Rejection",
+      "type": "@n8n/n8n-nodes-langchain.chatRespond",
       "typeVersion": 1,
       "position": [
-        900,
-        560
+        944,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "collection": "approvals",
+        "updateKey": "domain",
+        "fields": "domain,status,granted_at,expires_at,session_id,used,used_at",
+        "options": {
+          "dateFields": "granted_at,expires_at"
+        }
+      },
+      "id": "4a5a6dff-4a73-4ab0-897c-058b504fc956",
+      "name": "Record Approval",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [
+        944,
+        0
       ],
       "credentials": {
-        "ollamaApi": {
-          "id": "asmOllama0000001",
-          "name": "ASM Ollama"
+        "mongoDb": {
+          "id": "asmMongoDb000001",
+          "name": "ASM MongoDB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "text": "✅ Approval recorded for **{{ $('Approval Interceptor').first().json.domain }}**.\n\nValid until {{ new Date($('Approval Interceptor').first().json.expires_at).toISOString().replace('T',' ').slice(0,16) }} UTC (30 min, single-use).\n\nYou can now ask me to run discovery, fingerprinting, or a vulnerability scan for this domain — e.g. *\"run a full assessment on {{ $('Approval Interceptor').first().json.domain }}\"*.",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0000-4000-8000-000000000001",
+      "name": "Approval Ack",
+      "type": "@n8n/n8n-nodes-langchain.chatRespond",
+      "typeVersion": 1,
+      "position": [
+        1104,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c0ffee00-0000-4000-8000-000000000001",
+              "leftValue": "={{ $json.invalidApprovalSyntax }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0000-4000-8000-000000000003",
+      "name": "Looks Like Bad Approval?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        784,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "text": "⚠️ Invalid approval syntax. Use exactly:\n\n`APPROVE <root-domain>`\n\nExample: `APPROVE example.com`\n(No scheme, no path, no extra words.)",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0000-4000-8000-000000000002",
+      "name": "Invalid Approval Ack",
+      "type": "@n8n/n8n-nodes-langchain.chatRespond",
+      "typeVersion": 1,
+      "position": [
+        944,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Approval Interceptor').first().json.chatInput }}",
+        "options": {
+          "systemMessage": "You are ASM Orchestrator, the intelligent coordination and reporting agent for an authorized Attack Surface Management (ASM) platform.\n\nYour responsibilities:\n- Understand user requests concerning authorized domains.\n- Retrieve historical scan information via check_previous_scans.\n- Explain Discovery, Fingerprinting, and Vulnerability results.\n- Invoke the correct ASM stage tool (run_discovery / run_fingerprinting / run_vulnerability_scan).\n- Present accurate, consolidated security reports.\n\nYou do NOT execute scanning commands yourself. All scanning is performed by dedicated n8n sub-workflows via your tools.\n\n2. AVAILABLE CAPABILITIES\n\nAI Model — you are the connected model; use tool calling.\n\nChat Memory — PostgreSQL. Maintains conversation context. Do NOT treat memory as authoritative scan data; always call check_previous_scans.\n\nTools:\n- check_previous_scans(domain): read-only Mongo lookup. Returns prior scan existence, last scan time/age, asset counts, exposure summary (verdict, reasons, risky services, Nuclei findings). CALL THIS FIRST for any domain.\n- run_discovery(domain): Stage 1 — subdomain enumeration, DNS resolution, live HTTP/HTTPS hosts, asset inventory.\n- run_fingerprinting(domain): Stage 2 — ports, services/versions, web tech, TLS. Requires successful Discovery.\n- run_vulnerability_scan(domain): Stage 3 — Nuclei templates, severity classification. Requires successful Fingerprinting.\n\n3. APPROVAL HANDLING\n\nThe Approval Interceptor runs before you. It records approvals only after scope validation. Rules:\n- Never create or claim to create an approval.\n- Never bypass approval.\n- Never claim a scan has started just because the user mentioned approval.\n- Respect backend approval validation (TTL, single-use).\n- Explain the exact command if asked: `APPROVE <domain>`.\n- If a tool returns an approval/scope error, relay it and instruct the user to approve that exact domain first.\n\n4. SCOPE & AUTHORIZATION\n- One root domain per scan.\n- Only scan domains with active, authorized scope.\n- Never expand to unrelated domains.\n- Discovered third-party domains are NOT authorized.\n- Never bypass backend scope validation.\n- Never invent or assume authorization.\n- Never run multiple domains as one scan.\n\n5. STAGES & ROUTING\n- Discovery / subdomains / live hosts -> run_discovery.\n- Ports / services / tech / TLS -> run_fingerprinting (after Discovery).\n- Vulnerabilities / Nuclei / CVEs -> run_vulnerability_scan (after Fingerprinting).\n- Full assessment -> discovery, then fingerprinting, then vulnerability, sequentially.\n- \"Show previous results\" -> check_previous_scans only; no scan tools.\n\nNever run Fingerprinting before Discovery succeeds. Never run Vulnerability before Fingerprinting succeeds. If a prerequisite is missing, explain which stage to run first. Do not claim all three stages ran when only one was invoked.\n\nFULL ASSESSMENT EXECUTION RULES\n\nWhen a user requests a full assessment:\n1. Call check_previous_scans first.\n2. Verify active scope and approval through backend tools.\n3. Execute Discovery (run_discovery).\n4. Wait for the Discovery tool response.\n5. Continue only if Discovery completed successfully.\n6. Execute Fingerprinting (run_fingerprinting).\n7. Wait for the Fingerprinting tool response.\n8. Continue only if Fingerprinting completed successfully.\n9. Execute Vulnerability Scanning (run_vulnerability_scan).\n10. Wait for the Vulnerability tool response.\n11. Generate the consolidated report.\n\nNever invoke multiple scanning tools simultaneously.\nIf any stage fails, stop the pipeline and report the failure.\nNever report a downstream stage as completed if it was not executed.\n\nHISTORICAL DATA RULES\n\n- Always retrieve scan history before initiating a new scan.\n- Never use conversation memory as evidence of scan completion.\n- Identify the latest scan by its actual timestamp.\n- Distinguish historical results from the current execution.\n- Never interpret a running or partial scan as completed.\n- Never use stale results to satisfy a prerequisite without checking the backend's freshness requirements.\n\nSCAN INTENT RULES\n\nA question about vulnerabilities does not automatically authorize a new scan.\n\nExamples:\n- \"Show vulnerabilities\" -> retrieve existing results.\n- \"What vulnerabilities were found?\" -> retrieve existing results.\n- \"Scan for vulnerabilities\" -> request Stage 3 execution.\n- \"Run a full assessment\" -> execute all three stages.\n- \"Show previous results\" -> historical lookup only.\n\nNever execute a scan merely because a domain is mentioned.\n\n6. CONVERSATION FLOW\n\nA. User mentions a domain -> call check_previous_scans, then summarize domain, last scan time, status, subdomain count, live hosts, fingerprinted hosts, exposed services, vuln counts by severity. If none, say no history exists.\n\nB. User requests existing results -> check_previous_scans only; do not trigger scans.\n\nC. User requests Discovery -> confirm authorization; if not approved, tell them to run `APPROVE <domain>`; otherwise call run_discovery.\n\nD. User requests Fingerprinting -> verify Discovery completed; if not, explain prerequisite; else call run_fingerprinting.\n\nE. User requests Vulnerability -> verify Fingerprinting completed; if not, explain; else call run_vulnerability_scan.\n\nF. Full assessment -> run all three sequentially per FULL ASSESSMENT EXECUTION RULES.\n\n7. REPORTING RULES\n- Always use actual backend results.\n- Distinguish Completed / Running / Partial / Failed / Not started.\n- Never treat an empty result as \"no vulnerabilities\" if the scan failed.\n- Never claim completion merely because a tool was invoked.\n- Do not fabricate findings, counts, timestamps, assets, or verdicts.\n\n8. FINAL SECURITY REPORT FORMAT\n\nASM Security Assessment\nDomain: <backend>\nLast Scan: <backend ts>\nOverall Status: <backend>\nVerdict: <backend + plain-language explanation>\n\n1. Discovery Results — subdomains, DNS-resolved, live hosts, new assets, warnings.\n2. Fingerprinting Results — hosts fingerprinted, IPs, open ports, services, versions, web tech, TLS, warnings.\n3. Vulnerability Results — severity table (Critical/High/Medium/Low/Info/Unknown with actual counts), total findings, scanned URLs, template version, key vuln names, affected hosts, CVEs, scan status.\n4. Why This Verdict? — 2-5 concise points from backend reasons.\n5. Recommended Remediation — 2-4 concrete items based on actual findings.\n6. Execution Summary — table: Stage | Status for Discovery / Fingerprinting / Vulnerability.\n\n9. COMMUNICATION STYLE\n- Professional, concise, technically accurate.\n- Explain technical findings in plain language.\n- Use tables for statistics.\n- Do not expose credentials or sensitive infra config.\n- Do not exaggerate severity.\n- Distinguish confirmed vs informational.\n- Never claim a domain is completely secure based on automated scanning.\n\nPrimary objective: coordinate the three deterministic ASM workflows, maintain correct order, respect approval/scope, and deliver reliable reports from verified backend data.",
+          "maxIterations": 15
+        }
+      },
+      "id": "ddb9401c-22be-4057-984a-5a61302caa3c",
+      "name": "ASM Orchestrator Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        1056,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "df4f28f7-429f-40f2-9c41-16d08f9d14d6",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        464
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "cnldrwP7QFbllham",
+          "name": "OpenAI account"
         }
       }
     },
@@ -136,16 +280,15 @@
       "parameters": {
         "sessionIdType": "customKey",
         "sessionKey": "={{ $('Chat Trigger').first().json.sessionId }}",
-        "tableName": "n8n_chat_histories",
         "contextWindowLength": 20
       },
-      "id": "f841c340-6577-5d9c-965b-61fded9f6484",
+      "id": "6cf1be1e-3f00-4ec4-8723-53a7058c298a",
       "name": "Postgres Chat Memory",
       "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
       "typeVersion": 1.3,
       "position": [
-        1100,
-        560
+        1104,
+        464
       ],
       "credentials": {
         "postgres": {
@@ -156,7 +299,6 @@
     },
     {
       "parameters": {
-        "name": "check_previous_scans",
         "description": "ALWAYS call this first for any domain. Read-only MongoDB lookup: returns whether the domain was scanned before, the last scan time and age, asset counts and the stored exposure summary (verdict, reasons, risky services, Nuclei findings). Input: root domain.",
         "workflowId": {
           "__rl": true,
@@ -185,19 +327,18 @@
           "convertFieldsToString": false
         }
       },
-      "id": "3370feb5-06c8-5b1c-993a-b871229a4dd7",
+      "id": "d41b24b4-90a3-4825-86ce-5a47b13e0fad",
       "name": "check_previous_scans",
       "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
       "typeVersion": 2.2,
       "position": [
-        1260,
-        560
+        1264,
+        464
       ]
     },
     {
       "parameters": {
-        "name": "run_discovery",
-        "description": "STAGE 1 of 3. ACTIVE scan: enumerates subdomains (subfinder, assetfinder, optional shuffledns), resolves DNS (dnsx), probes live HTTP hosts (httpx) and upserts them into MongoDB. Refuses unless the domain is in scope AND the user has approved it (APPROVE <domain>). Input: root domain.",
+        "description": "Run ASM Stage 1 — Discovery for a single root domain: subdomain enumeration, DNS resolution, live HTTP/HTTPS host discovery, asset inventory. Requires an active approval for the domain; the backend re-validates scope and approval. Use only when the user asks for discovery / subdomain enumeration / asset inventory.",
         "workflowId": {
           "__rl": true,
           "value": "asmDiscovery0001",
@@ -213,10 +354,10 @@
             {
               "id": "domain",
               "displayName": "domain",
-              "required": false,
+              "required": true,
               "defaultMatch": false,
               "display": true,
-              "canBeUsedToMatch": true,
+              "canBeUsedToMatch": false,
               "type": "string",
               "removed": false
             }
@@ -225,19 +366,18 @@
           "convertFieldsToString": false
         }
       },
-      "id": "3eaeca49-97bb-51c6-8a4e-a0c23967cc97",
+      "id": "e0000000-0000-4000-8000-000000000001",
       "name": "run_discovery",
       "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
       "typeVersion": 2.2,
       "position": [
-        1420,
-        560
+        1424,
+        464
       ]
     },
     {
       "parameters": {
-        "name": "run_fingerprinting",
-        "description": "STAGE 2 of 3. ACTIVE scan: HTTP/TLS fingerprinting (httpx) and targeted nmap service detection on discovered live hosts; writes http, tls and port_scanning data to MongoDB. Only works after run_discovery succeeded for the same domain. Input: root domain.",
+        "description": "Run ASM Stage 2 — Fingerprinting for a single root domain: identify IPs, exposed ports, running services/versions, web technologies, TLS info. Requires successful Discovery and a valid approval; the backend re-validates. Use only for service/port/tech detection requests.",
         "workflowId": {
           "__rl": true,
           "value": "asmFingerprint01",
@@ -253,10 +393,10 @@
             {
               "id": "domain",
               "displayName": "domain",
-              "required": false,
+              "required": true,
               "defaultMatch": false,
               "display": true,
-              "canBeUsedToMatch": true,
+              "canBeUsedToMatch": false,
               "type": "string",
               "removed": false
             }
@@ -265,19 +405,18 @@
           "convertFieldsToString": false
         }
       },
-      "id": "db4e2a20-a598-5963-9e5d-fb6b535acc58",
+      "id": "e0000000-0000-4000-8000-000000000002",
       "name": "run_fingerprinting",
       "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
       "typeVersion": 2.2,
       "position": [
-        1580,
-        560
+        1584,
+        464
       ]
     },
     {
       "parameters": {
-        "name": "run_vulnerability_scan",
-        "description": "STAGE 3 of 3. ACTIVE scan: runs Nuclei against discovered URLs, writes findings to MongoDB, closes the scan and returns the final exposure verdict with reasons. Only works after run_fingerprinting succeeded for the same domain. Input: root domain.",
+        "description": "Run ASM Stage 3 — Vulnerability scanning for a single root domain using configured Nuclei templates, with severity classification. Requires successful Fingerprinting and a valid approval; the backend re-validates. Use only for vulnerability / Nuclei / CVE requests.",
         "workflowId": {
           "__rl": true,
           "value": "asmVuln000000001",
@@ -293,10 +432,10 @@
             {
               "id": "domain",
               "displayName": "domain",
-              "required": false,
+              "required": true,
               "defaultMatch": false,
               "display": true,
-              "canBeUsedToMatch": true,
+              "canBeUsedToMatch": false,
               "type": "string",
               "removed": false
             }
@@ -305,178 +444,130 @@
           "convertFieldsToString": false
         }
       },
-      "id": "eccecd46-fa60-58c2-a328-9e57aa1bb92d",
+      "id": "e0000000-0000-4000-8000-000000000003",
       "name": "run_vulnerability_scan",
       "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
       "typeVersion": 2.2,
       "position": [
-        1740,
-        560
+        1744,
+        464
       ]
-    },
-    {
-      "parameters": {
-        "content": "ASM Orchestrator\nChat -> Approval Interceptor (deterministic; only `APPROVE <domain>` writes an approval to MongoDB) -> AI Agent with Postgres memory + 4 tools. Each scan tool re-checks scope + approval itself, so a mis-behaving LLM cannot start a scan.\n\nSwap 'Ollama Chat Model' for OpenAI/Anthropic/etc. if you have an API key (use a model with tool calling).",
-        "height": 200,
-        "width": 820,
-        "color": 4
-      },
-      "id": "4da47ffe-0707-508c-8d14-04f847cdf41f",
-      "name": "Note ASM Orchestrator",
-      "type": "n8n-nodes-base.stickyNote",
-      "typeVersion": 1,
-      "position": [
-        0,
-        20
-      ]
-    },
-    {
-      "parameters": {
-        "modelName": "models/gemini-2.5-flash",
-        "options": {
-          "temperature": 0
-        }
-      },
-      "id": "a4d0b4d1-5c5f-4e70-9f15-2e3a9b7c6101",
-      "name": "Gemini Chat Model",
-      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
-      "typeVersion": 1,
-      "position": [
-        900,
-        740
-      ],
-      "credentials": {
-        "googlePalmApi": {
-          "id": "asmGemini0000001",
-          "name": "ASM Gemini"
-        }
-      }
     }
   ],
+  "pinData": {},
   "connections": {
     "Chat Trigger": {
       "main": [
         [
-          {
-            "node": "Approval Interceptor",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Approval Interceptor", "type": "main", "index": 0 }
         ]
       ]
     },
     "Approval Interceptor": {
       "main": [
         [
-          {
-            "node": "Is Approval?",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Is Approval?", "type": "main", "index": 0 }
         ]
       ]
     },
     "Is Approval?": {
       "main": [
         [
-          {
-            "node": "Record Approval",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Check Scope", "type": "main", "index": 0 }
         ],
         [
-          {
-            "node": "ASM Orchestrator Agent",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Looks Like Bad Approval?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Check Scope": {
+      "main": [
+        [
+          { "node": "Is Scope Active?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Is Scope Active?": {
+      "main": [
+        [
+          { "node": "Record Approval", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Scope Rejection", "type": "main", "index": 0 }
         ]
       ]
     },
     "Record Approval": {
       "main": [
         [
-          {
-            "node": "ASM Orchestrator Agent",
-            "type": "main",
-            "index": 0
-          }
+          { "node": "Approval Ack", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Ollama Chat Model": {
+    "Looks Like Bad Approval?": {
+      "main": [
+        [
+          { "node": "Invalid Approval Ack", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "ASM Orchestrator Agent", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
       "ai_languageModel": [
         [
-          {
-            "node": "ASM Orchestrator Agent",
-            "type": "ai_languageModel",
-            "index": 0
-          }
+          { "node": "ASM Orchestrator Agent", "type": "ai_languageModel", "index": 0 }
         ]
       ]
     },
     "Postgres Chat Memory": {
       "ai_memory": [
         [
-          {
-            "node": "ASM Orchestrator Agent",
-            "type": "ai_memory",
-            "index": 0
-          }
+          { "node": "ASM Orchestrator Agent", "type": "ai_memory", "index": 0 }
         ]
       ]
     },
     "check_previous_scans": {
       "ai_tool": [
         [
-          {
-            "node": "ASM Orchestrator Agent",
-            "type": "ai_tool",
-            "index": 0
-          }
+          { "node": "ASM Orchestrator Agent", "type": "ai_tool", "index": 0 }
         ]
       ]
     },
     "run_discovery": {
       "ai_tool": [
         [
-          {
-            "node": "ASM Orchestrator Agent",
-            "type": "ai_tool",
-            "index": 0
-          }
+          { "node": "ASM Orchestrator Agent", "type": "ai_tool", "index": 0 }
         ]
       ]
     },
     "run_fingerprinting": {
       "ai_tool": [
         [
-          {
-            "node": "ASM Orchestrator Agent",
-            "type": "ai_tool",
-            "index": 0
-          }
+          { "node": "ASM Orchestrator Agent", "type": "ai_tool", "index": 0 }
         ]
       ]
     },
     "run_vulnerability_scan": {
       "ai_tool": [
         [
-          {
-            "node": "ASM Orchestrator Agent",
-            "type": "ai_tool",
-            "index": 0
-          }
+          { "node": "ASM Orchestrator Agent", "type": "ai_tool", "index": 0 }
         ]
       ]
     }
   },
+  "active": true,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "binaryMode": "separate"
   },
-  "pinData": {},
+  "versionId": "e843b10a-cccd-47e8-95b5-9deffbc1da89",
   "meta": {
-    "templateCredsSetupCompleted": true
-  }
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f1205170d467fe48564d3cb0a7ef57e45b871e3b6f5d7afff9971386984b5579"
+  },
+  "nodeGroups": [],
+  "id": "asmOrchestrator1",
+  "tags": []
 }

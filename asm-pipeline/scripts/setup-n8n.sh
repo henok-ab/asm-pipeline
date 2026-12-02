@@ -12,7 +12,7 @@ dc() { docker compose "$@"; }
 echo "==> validating workflow files"
 python3 scripts/validate_workflows.py
 
-echo "==> importing credentials (MongoDB, Postgres, SSH, Ollama, optional Gemini)"
+echo "==> importing credentials (MongoDB, Postgres, SSH, Ollama, optional OpenAI-compatible API)"
 python3 scripts/make_credentials.py | dc exec -T n8n sh -c 'umask 077; cat > /tmp/asm-creds.json'
 dc exec -T n8n n8n import:credentials --input=/tmp/asm-creds.json
 dc exec -T n8n rm -f /tmp/asm-creds.json

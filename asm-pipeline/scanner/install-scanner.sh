@@ -1,19 +1,4 @@
-#!/usr/bin/env bash
-#
-# install-scanner.sh — provision a Debian/Ubuntu VM as the ASM "remote scanner".
-#
-# Run as root ON THE SCANNER HOST, from this directory:
-#
-#   sudo N8N_PUBKEY="ssh-ed25519 AAAA... n8n-asm" ./install-scanner.sh
-#
-# Optional environment:
-#   GO_VERSION=1.24.4      Go toolchain used to build the ProjectDiscovery tools
-#   ASM_USER=asm           unprivileged account n8n logs in as
-#   N8N_PUBKEY="..."       public key (single line) n8n will use; installed with a
-#                          forced command (asm-ssh-gate.sh) + `restrict`
-#   ASM_RESTRICT_KEY=0     skip the forced-command hardening (not recommended)
-#
-# Idempotent: safe to re-run to upgrade tools.
+
 set -euo pipefail
 
 GO_VERSION="${GO_VERSION:-1.24.4}"
